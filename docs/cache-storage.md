@@ -2,8 +2,9 @@
 
 This is **not general SD write access**. Existing read/seek/getdents layouts and
 all older minor-version applications remain compatible. USB PUTF keeps its
-existing install allowlist. ABI 1.4 permits plain uppercase 8.3 names at the exact canonical path
-`/sd/OS/CACHE/NAME`. ABI 1.7 also permits [per-game saves](saves-storage.md);
+existing install allowlist. ABI 1.4 permits writing at the exact canonical path
+`/sd/OS/CACHE/<NAME>`, where `<NAME>` is a plain uppercase 8.3 file name (the
+directory is `/OS/CACHE` on the card). ABI 1.7 also permits [per-game saves](saves-storage.md);
 the two scopes share one writer. Physical writes and power cuts remain hardware-untested.
 
 ## Calls and SDK
@@ -18,9 +19,9 @@ the two scopes share one writer. Physical writes and power cuts remain hardware-
   read handles still reject write. The cache capability owns regular files in
   this expendable namespace, including files with FAT read-only attributes;
   do not keep user documents there. Directories and volume labels aren't files.
-- `sbx_fsync(fd)`, call 12, uses the existing 24-byte close-shaped record. Commit
-  data into free clusters, link both FAT copies, then publish one directory
-  entry, then release the old chain. Every written sector is read back. The SD
+- `sbx_fsync(fd)`, call 12, uses the existing 24-byte close-shaped record. The kernel
+  writes the data into free clusters, links both FAT copies, publishes one directory
+  entry, then releases the old chain. Every written sector is read back. The SD
   driver already waits for card programming completion with CMD13. Repeated
   fsync without intervening writes does no I/O. Close/reset **abort unflushed
   bytes**; they never implicitly commit. A partially written temp is not a cache.
@@ -29,19 +30,21 @@ the two scopes share one writer. Physical writes and power cuts remain hardware-
   modified,created,identity,reserved`, followed by the name and 8-byte padding.
   `modified` and `created` are raw little-endian FAT **date:time** words, not
   Unix timestamps. `identity` is the first cluster, **not a content hash**.
-  Reserved is zero. Old call 11 still has its exact 8-byte header. Pending entries
-  retain metadata even if the caller switches between the two record formats.
+  Reserved is zero. Old call 11 still has its exact 8-byte header. An entry held
+  back because it did not fit the caller's last buffer keeps its metadata even if the
+  caller switches between the two record formats.
 - `sbx_rename(from,from_bytes,to,to_bytes)`, call 19: 48-byte record, header plus
   four u64 fields. Both paths must be canonical cache-only names and different.
-  Close/sync the writer first. Rename **copies** source data to an independent
-  COW destination chain and publishes destination before deleting source. This
+  Close the writer first: rename returns EBUSY while a writer handle is open, even
+  after `sbx_fsync`. Rename **copies** source data to an independent copy-on-write
+  destination chain and publishes destination before deleting source. This
   deliberately avoids the cross-linked-cluster window of a two-entry FAT rename.
   Success leaves only the destination. A failure after publication may leave
-  both names, but never intentionally shares their clusters. The destination
-  may already be new when cleanup reports an error; this isn't full POSIX rename
-  error atomicity. Readers must use only the committed destination.
+  both names, but never intentionally shares their clusters. If rename
+  returns an error while removing the source, the destination may already hold
+  the copied data; this isn't full POSIX rename error atomicity. Readers must use only the committed destination.
 
-Mutation is rejected while any cache file/directory read handle is open,
+Mutation returns EBUSY while any cache file/directory read handle is open,
 including lowercase read-path aliases. Other asset handles are not remounted or
 revoked. Kernel and SDK record layouts are independently asserted on host/ARM.
 
@@ -49,9 +52,9 @@ revoked. Kernel and SDK record layouts are independently asserted on host/ARM.
 
 PUTF/USB installs still produce fixed 2026-01-01 FAT dates. Therefore names,
 sizes and dates alone cannot detect same-size replacement. Before **any valid
-USB fatput content mutation**, durably unpublish `/OS/CACHE/GAMES.IDX`. If that
-unpublication fails, the install must stop. Cleanup after unpublication is
-best-effort: a read-only attribute, oversized cache or malformed cache data chain
+USB fatput content mutation**, the kernel durably removes the directory entry for
+`/OS/CACHE/GAMES.IDX` (unpublishes it). If that fails, the install stops with
+that error. Cleanup after unpublication is best-effort: a read-only attribute, oversized cache or malformed cache data chain
 must not deny unrelated installs. Unvalidated chains are not reclaimed. A
 malformed cache can likewise be replaced without freeing its unvalidated old
 chain. These cases may leave orphan clusters for fsck, not live cross-links.
@@ -71,8 +74,9 @@ chains and unchanged boot/control/firmware files. Normal paths also pass fsck.
 
 This is **not a journal, filesystem repair tool, or proof of physical SD power-cut
 atomicity**. A cut can leak clusters, leave FAT copies different, or leave a
-stale FSInfo count. Later writes fail closed on mirror mismatch and can require
-`fsck.fat`/`fsck_msdos` on the host. The primary FAT reader and live discovery
+stale FSInfo count. A later write that changes a FAT entry where the two copies
+differ is refused (fails closed); repair the card on a computer with `fsck.fat`
+(Linux), `fsck_msdos` (macOS) or `chkdsk /f` (Windows). The primary FAT reader and live discovery
 remain available when their own metadata is intact. A malformed/torn cache
 payload is rejected by GMOS's bounded checksum codec and rebuilt in RAM.
 
