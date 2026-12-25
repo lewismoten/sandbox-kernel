@@ -49,9 +49,10 @@ $(TUSB_STAMP): scripts/fetch.py
 	$(PYTHON) scripts/fetch.py tinyusb
 deps: $(TUSB_STAMP)
 FORCE:
-# a role change must relink (and recompile: one command builds everything)
+# One command compiles and links the runtime. Keep the USB role on line one for assemble_boot.py.
+runtime_config = printf '%s\n' '$(USB_ROLE)' 'PANEL_ROTATE_180=$(PANEL_ROTATE_180)'
 build/usb_role.stamp: FORCE | build
-	@echo '$(USB_ROLE)' | cmp -s - $@ || echo '$(USB_ROLE)' > $@
+	@$(runtime_config) | cmp -s - $@ || $(runtime_config) > $@
 build/build_id.h: FORCE | build
 	$(PYTHON) scripts/build_id.py '$(BUILD_ID)'
 build/selector.elf: Makefile build/build_id.h $(COMMON) core/selector.c $(HEADERS) arch/armv6/link.ld | build
