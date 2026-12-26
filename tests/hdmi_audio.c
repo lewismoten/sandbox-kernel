@@ -43,18 +43,21 @@ int main(void) {
     uint8_t packet[31];
     for (unsigned i = 0; i < sizeof packet; i++) packet[i] = (uint8_t)(i + 1);
     for (unsigned len = 0; len <= sizeof packet; len++) {
-        struct { uint32_t before, words[9], after; } guarded = {0};
+        struct { uint32_t before, words[9], after; } guarded;
         guarded.before = 0x12345678u; guarded.after = 0x87654321u;
+        memset(guarded.words, 0xa5, sizeof guarded.words);
         hdmi_infoframe_words(packet, len, guarded.words);
         assert(guarded.before == 0x12345678u && guarded.after == 0x87654321u);
-        for (unsigned i = 0; i < sizeof packet; i++) {
+        uint32_t expected[9] = {0};
+        for (unsigned i = 0; i < len; i++) {
             unsigned word = 2 * (i / 7) + ((i % 7) >= 3);
             unsigned shift = 8 * ((i % 7) < 3 ? (i % 7) : (i % 7) - 3);
-            assert(((guarded.words[word] >> shift) & 0xffu) == (i < len ? packet[i] : 0u));
+            expected[word] |= (uint32_t)packet[i] << shift;
         }
+        assert(memcmp(guarded.words, expected, sizeof expected) == 0);
     }
     /* register values */
-    assert(hdmi_mai_ctl_run() == 0x302bu - 0x2000u + 0x2000u - 0x2000u + 0 || 1);
+    assert(hdmi_mai_ctl_run() == 0x3028u);
     assert((hdmi_mai_ctl_run() & 0xf0) == 0x20 && (hdmi_mai_ctl_run() & MAI_CTL_ENABLE) && (hdmi_mai_ctl_run() & MAI_CTL_WHOLSMP));
     assert(hdmi_mai_fmt(48000) == 0x00020900u && hdmi_mai_fmt(44100) == 0x00020800u && hdmi_mai_fmt(32000) == 0x00020700u && hdmi_mai_fmt(22050) == 0);
     assert(hdmi_mai_thr() == 0x08080608u);
