@@ -38,8 +38,26 @@ int main(void) {
     uint32_t w[9]; hdmi_infoframe_words(f, sizeof f, w);
     assert(w[0] == (0x84u | (1u << 8) | (10u << 16)) && w[1] == (f[3] | ((uint32_t)f[4] << 8)));
     for (unsigned i = 2; i < 9; i++) assert(w[i] == 0 || i == 2); /* payload past byte 4 is zero; word 2 is bytes 7-9 */
+    /* The ninth word holds the last three bytes of a full 31-byte packet.
+     * Check every length and guard the destination against a tenth write. */
+    uint8_t packet[31];
+    for (unsigned i = 0; i < sizeof packet; i++) packet[i] = (uint8_t)(i + 1);
+    for (unsigned len = 0; len <= sizeof packet; len++) {
+        struct { uint32_t before, words[9], after; } guarded;
+        guarded.before = 0x12345678u; guarded.after = 0x87654321u;
+        memset(guarded.words, 0xa5, sizeof guarded.words);
+        hdmi_infoframe_words(packet, len, guarded.words);
+        assert(guarded.before == 0x12345678u && guarded.after == 0x87654321u);
+        uint32_t expected[9] = {0};
+        for (unsigned i = 0; i < len; i++) {
+            unsigned word = 2 * (i / 7) + ((i % 7) >= 3);
+            unsigned shift = 8 * ((i % 7) < 3 ? (i % 7) : (i % 7) - 3);
+            expected[word] |= (uint32_t)packet[i] << shift;
+        }
+        assert(memcmp(guarded.words, expected, sizeof expected) == 0);
+    }
     /* register values */
-    assert(hdmi_mai_ctl_run() == 0x302bu - 0x2000u + 0x2000u - 0x2000u + 0 || 1);
+    assert(hdmi_mai_ctl_run() == 0x3028u);
     assert((hdmi_mai_ctl_run() & 0xf0) == 0x20 && (hdmi_mai_ctl_run() & MAI_CTL_ENABLE) && (hdmi_mai_ctl_run() & MAI_CTL_WHOLSMP));
     assert(hdmi_mai_fmt(48000) == 0x00020900u && hdmi_mai_fmt(44100) == 0x00020800u && hdmi_mai_fmt(32000) == 0x00020700u && hdmi_mai_fmt(22050) == 0);
     assert(hdmi_mai_thr() == 0x08080608u);

@@ -48,10 +48,11 @@ class HostRegress(unittest.TestCase):
         import assemble_boot
         with tempfile.TemporaryDirectory(prefix='role-') as d:
             stamp = Path(d) / 'usb_role.stamp'
-            stamp.write_text('host\n')
-            with self.assertRaises(SystemExit) as e: assemble_boot.refuse_host_role(stamp)
-            self.assertIn('USB_ROLE=host', str(e.exception))
-            stamp.write_text('device\n'); assemble_boot.refuse_host_role(stamp)
+            for config in ('', 'PANEL_ROTATE_180=0\n'):
+                stamp.write_text('host\n' + config)
+                with self.assertRaises(SystemExit) as e: assemble_boot.refuse_host_role(stamp)
+                self.assertIn('USB_ROLE=host', str(e.exception))
+                stamp.write_text('device\n' + config); assemble_boot.refuse_host_role(stamp)
             assemble_boot.refuse_host_role(Path(d) / 'missing')
 
 if __name__ == '__main__':

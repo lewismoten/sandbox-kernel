@@ -62,9 +62,9 @@ void hdmi_infoframe_words(const uint8_t *b, uint32_t len, uint32_t w[9]) {
     if (len > sizeof t) len = sizeof t;
     memcpy(t, b, len);
     memset(w, 0, 9 * sizeof *w);
-    for (unsigned i = 0, o = 0; i + 3 <= 36 && o + 2 <= 9; i += 7, o += 2) {
+    for (unsigned i = 0, o = 0; i + 3 <= 36 && o < 9; i += 7, o += 2) {
         w[o] = t[i] | ((uint32_t)t[i + 1] << 8) | ((uint32_t)t[i + 2] << 16);
-        if (i + 7 <= 36 || i + 3 < 36) {
+        if (o + 1 < 9) {
             uint32_t v = 0; for (unsigned k = 0; k < 4 && i + 3 + k < 36; k++) v |= (uint32_t)t[i + 3 + k] << (8 * k);
             w[o + 1] = v;
         }

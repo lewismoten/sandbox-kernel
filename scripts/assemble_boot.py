@@ -8,7 +8,7 @@ from image import MAX_IMAGE, validate, control_record, fat_image
 def refuse_host_role(stamp=None):
     """R1: the factory image is confirmed slot A, and a host-role image never confirms; refuse it here."""
     stamp=stamp or ROOT/'build/usb_role.stamp'
-    role=stamp.read_text().strip() if stamp.exists() else 'device'
+    role=stamp.read_text().partition('\n')[0].strip() if stamp.exists() else 'device'
     if role!='device': raise SystemExit('refusing to assemble a card image from a USB_ROLE=%s runtime: send a host image from a device-role kernel as a trial instead'%role)
 
 def main():
