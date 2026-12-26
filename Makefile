@@ -4,7 +4,13 @@ CC := $(TOOLCHAIN)gcc
 OBJCOPY := $(TOOLCHAIN)objcopy
 SIZE := $(TOOLCHAIN)size
 PYTHON ?= python3
-BUILD_ID ?= $(shell $(PYTHON) scripts/build_id.py --hash)
+ifeq ($(origin BUILD_ID),undefined)
+build_id_arg = "$$($(PYTHON) scripts/build_id.py --hash)"
+else
+# Keep a caller's printable ASCII literal through Make and shell expansion.
+override export BUILD_ID := $(value BUILD_ID)
+build_id_arg = "$$BUILD_ID"
+endif
 TUSB_VERSION := 0.21.0
 TUSB_STAMP := third_party/tinyusb/.fetched-$(TUSB_VERSION)
 TUSB := third_party/tinyusb/src
@@ -54,7 +60,7 @@ runtime_config = printf '%s\n' '$(USB_ROLE)' 'PANEL_ROTATE_180=$(PANEL_ROTATE_18
 build/usb_role.stamp: FORCE | build
 	@$(runtime_config) | cmp -s - $@ || $(runtime_config) > $@
 build/build_id.h: FORCE | build
-	$(PYTHON) scripts/build_id.py '$(BUILD_ID)'
+	$(PYTHON) scripts/build_id.py --write-header=$(build_id_arg)
 build/selector.elf: Makefile build/build_id.h $(COMMON) core/selector.c $(HEADERS) arch/armv6/link.ld | build
 	$(CC) $(CFLAGS) -DSELECTOR $(COMMON) core/selector.c $(LDFLAGS) -Wl,--defsym=LOAD_ADDRESS=0x8000,--defsym=MEMORY_LIMIT=0x70000,-Map=build/selector.map -o $@
 build/runtime.elf: Makefile build/usb_role.stamp build/build_id.h $(filter-out $(USB),$(KERNEL)) $(HEADERS) arch/armv6/link.ld $(TUSB_STAMP) | build
@@ -66,7 +72,7 @@ build/runtime.img: build/runtime.elf
 	$(OBJCOPY) -O binary $< $@
 	$(SIZE) $<
 build/runtime.ski: build/runtime.img scripts/image.py
-	$(PYTHON) scripts/image.py pack $< $@ --build-id $(BUILD_ID)
+	$(PYTHON) scripts/image.py pack $< $@ --build-id=$(build_id_arg)
 boot: all
 	$(PYTHON) scripts/assemble_boot.py
 # Example OS programs (examples/*/), built with the SDK only; each folder has its own Makefile.
