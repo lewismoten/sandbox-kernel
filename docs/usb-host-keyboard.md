@@ -116,10 +116,13 @@ cheapest, though the design file asks to audit its BSP needs.
 ## Slice 2: the host-role build (keyboard on the OTG port)
 
 Build: `make USB_ROLE=host all` (the default, `USB_ROLE=device`, is the Mac link and is unchanged;
-the Makefile follows the existing `PANEL_ROTATE_180 ?=` style of variables). A role change
-relinks everything (`build/usb_role.stamp`). The role is fixed at build time: there is no ID
-autodetect, no hub and no Mac link in a host image (the one port cannot be both), so the
-serial reader and the protocol see nothing. So a host image never confirms its A/B trial:
+the Makefile follows the existing `PANEL_ROTATE_180 ?=` style of variables). Each role and
+panel rotation builds in its own directory (`build/runtime/<role>-rotate<0|1>/`), which is
+copied to `build/runtime.{elf,img,ski}`; `build/runtime.role` records the role of those exact
+`runtime.ski` bytes, and `make boot` refuses a card image unless it says device. The role is
+fixed at build time: there is no ID autodetect, no hub and no Mac link in a host image (the one
+port cannot be both), so the serial reader and the protocol see nothing. So a host image never
+confirms its A/B trial:
 after 30 s it logs "Host-role test image: not confirmed", and the next power cycle boots the
 confirmed device-role kernel again, Mac link included.
 

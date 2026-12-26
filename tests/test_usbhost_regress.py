@@ -45,15 +45,23 @@ class HostRegress(unittest.TestCase):
         self.assertLess(host.index('not on trial'), host.index('usb_init();'))
 
     def test_r1_assembler_refuses_host_runtime(self):
-        import assemble_boot
+        import assemble_boot, image
         with tempfile.TemporaryDirectory(prefix='role-') as d:
-            stamp = Path(d) / 'usb_role.stamp'
-            for config in ('', 'PANEL_ROTATE_180=0\n'):
-                stamp.write_text('host\n' + config)
-                with self.assertRaises(SystemExit) as e: assemble_boot.refuse_host_role(stamp)
-                self.assertIn('USB_ROLE=host', str(e.exception))
-                stamp.write_text('device\n' + config); assemble_boot.refuse_host_role(stamp)
-            assemble_boot.refuse_host_role(Path(d) / 'missing')
+            ski = Path(d) / 'runtime.ski'
+            ski.write_bytes(image.pack(b'device-payload', 'fixed'))
+            image.publish(ski, ski, 'host')
+            with self.assertRaises(SystemExit) as e: assemble_boot.refuse_host_role(ski)
+            self.assertIn('USB_ROLE=host', str(e.exception))
+            image.publish(ski, ski, 'device')
+            self.assertEqual(assemble_boot.refuse_host_role(ski), ski.read_bytes())
+            # The record names exact bytes: a different image beside it is refused.
+            ski.write_bytes(image.pack(b'other-payload', 'fixed'))
+            with self.assertRaises(SystemExit) as e: assemble_boot.refuse_host_role(ski)
+            self.assertIn('does not describe', str(e.exception))
+            # No record, no card: a missing record no longer defaults to device.
+            ski.with_suffix('.role').unlink()
+            with self.assertRaises(SystemExit) as e: assemble_boot.refuse_host_role(ski)
+            self.assertIn('missing', str(e.exception))
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

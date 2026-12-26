@@ -15,6 +15,9 @@ TUSB_VERSION := 0.21.0
 TUSB_STAMP := third_party/tinyusb/.fetched-$(TUSB_VERSION)
 TUSB := third_party/tinyusb/src
 PANEL_ROTATE_180 ?= 1
+ifeq ($(filter 0 1,$(PANEL_ROTATE_180)),)
+$(error PANEL_ROTATE_180 must be 0 or 1)
+endif
 # USB_ROLE=device (default, the Mac link) or host (a keyboard on the OTG port; see docs/usb-host-keyboard.md)
 USB_ROLE ?= device
 CFLAGS := -DPANEL_ROTATE_180=$(PANEL_ROTATE_180) -mcpu=arm1176jzf-s -marm -mno-unaligned-access -mfloat-abi=soft -std=c11 -Os -g -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -Werror -Wno-misleading-indentation -Iinclude -I$(TUSB) -DRASPPI=1 -include build/build_id.h
@@ -55,24 +58,37 @@ $(TUSB_STAMP): scripts/fetch.py
 	$(PYTHON) scripts/fetch.py tinyusb
 deps: $(TUSB_STAMP)
 FORCE:
-# One command compiles and links the runtime. Keep the USB role on line one for assemble_boot.py.
-runtime_config = printf '%s\n' '$(USB_ROLE)' 'PANEL_ROTATE_180=$(PANEL_ROTATE_180)'
-build/usb_role.stamp: FORCE | build
-	@$(runtime_config) | cmp -s - $@ || $(runtime_config) > $@
 build/build_id.h: FORCE | build
 	$(PYTHON) scripts/build_id.py --write-header=$(build_id_arg)
 build/selector.elf: Makefile build/build_id.h $(COMMON) core/selector.c $(HEADERS) arch/armv6/link.ld | build
 	$(CC) $(CFLAGS) -DSELECTOR $(COMMON) core/selector.c $(LDFLAGS) -Wl,--defsym=LOAD_ADDRESS=0x8000,--defsym=MEMORY_LIMIT=0x70000,-Map=build/selector.map -o $@
-build/runtime.elf: Makefile build/usb_role.stamp build/build_id.h $(filter-out $(USB),$(KERNEL)) $(HEADERS) arch/armv6/link.ld $(TUSB_STAMP) | build
-	$(CC) $(CFLAGS) $(KERNEL) $(LDFLAGS) -Wl,--defsym=LOAD_ADDRESS=0x100000,--defsym=MEMORY_LIMIT=0x08000000,-Map=build/runtime.map -o $@
 build/kernel.img: build/selector.elf
 	$(OBJCOPY) -O binary $< $@
 	$(SIZE) $<
-build/runtime.img: build/runtime.elf
-	$(OBJCOPY) -O binary $< $@
+# Each USB role and panel rotation builds in its own directory, so the path alone
+# names the configuration and no request stamp can disagree with an output.
+# Every step writes a process-private temporary file and renames it into place.
+RUNTIME_DIR := build/runtime/$(USB_ROLE)-rotate$(PANEL_ROTATE_180)
+tmp = $@.tmp$$$$
+$(RUNTIME_DIR):
+	mkdir -p $@
+# One command compiles and links the runtime.
+$(RUNTIME_DIR)/runtime.elf: Makefile build/build_id.h $(filter-out $(USB),$(KERNEL)) $(HEADERS) arch/armv6/link.ld $(TUSB_STAMP) | $(RUNTIME_DIR)
+	$(CC) $(CFLAGS) $(KERNEL) $(LDFLAGS) -Wl,--defsym=LOAD_ADDRESS=0x100000,--defsym=MEMORY_LIMIT=0x08000000,-Map=$(RUNTIME_DIR)/runtime.map -o $(tmp) || { rm -f $(tmp); exit 1; }; mv -f $(tmp) $@
+$(RUNTIME_DIR)/runtime.img: $(RUNTIME_DIR)/runtime.elf
+	$(OBJCOPY) -O binary $< $(tmp) || { rm -f $(tmp); exit 1; }; mv -f $(tmp) $@
 	$(SIZE) $<
-build/runtime.ski: build/runtime.img scripts/image.py
+$(RUNTIME_DIR)/runtime.ski: $(RUNTIME_DIR)/runtime.img scripts/image.py
 	$(PYTHON) scripts/image.py pack $< $@ --build-id=$(build_id_arg)
+# build/runtime.{elf,img,ski} are copies of the requested configuration's outputs.
+# They are refreshed on every run by content, not by timestamp, so an overlapping
+# build of another configuration cannot leave a copy that a later run trusts.
+# The card assembler trusts build/runtime.ski only beside a matching build/runtime.role.
+publish = cmp -s $< $@ || { cp $< $(tmp) && mv -f $(tmp) $@; } || { rm -f $(tmp); exit 1; }
+build/runtime.elf build/runtime.img: build/%: $(RUNTIME_DIR)/% FORCE
+	@$(publish)
+build/runtime.ski: $(RUNTIME_DIR)/runtime.ski scripts/image.py FORCE
+	@$(PYTHON) scripts/image.py publish $< $@ --role=$(USB_ROLE)
 boot: all
 	$(PYTHON) scripts/assemble_boot.py
 # Example OS programs (examples/*/), built with the SDK only; each folder has its own Makefile.

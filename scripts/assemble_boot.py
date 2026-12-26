@@ -3,23 +3,30 @@
 """Assemble boot folder and a reproducible sparse card image; never flash media."""
 import hashlib, json, pathlib, shutil
 from fetch import ROOT, firmware, FIRMWARE_TAG, FIRMWARE_COMMIT
-from image import MAX_IMAGE, validate, control_record, fat_image
+from image import MAX_IMAGE, validate, control_record, fat_image, role_record
 
-def refuse_host_role(stamp=None):
-    """R1: the factory image is confirmed slot A, and a host-role image never confirms; refuse it here."""
-    stamp=stamp or ROOT/'build/usb_role.stamp'
-    role=stamp.read_text().partition('\n')[0].strip() if stamp.exists() else 'device'
+def refuse_host_role(image_path=None):
+    """R1: the factory image is confirmed slot A, and a host-role image never confirms; refuse it here.
+    The role comes from the record `make` writes beside the packed runtime, and that record must
+    name these exact bytes, so a failed or overlapping rebuild cannot vouch for an older image.
+    Returns the image bytes that were checked; assemble exactly those."""
+    image_path=pathlib.Path(image_path or ROOT/'build/runtime.ski');record_path=image_path.with_suffix('.role')
+    image=image_path.read_bytes()
+    try: record=record_path.read_bytes()
+    except FileNotFoundError: raise SystemExit('refusing to assemble a card image: %s is missing; rebuild the runtime with make'%record_path.name)
+    role=dict(line.partition('=')[::2] for line in record.decode('ascii','replace').splitlines()).get('role','?')
     if role!='device': raise SystemExit('refusing to assemble a card image from a USB_ROLE=%s runtime: send a host image from a device-role kernel as a trial instead'%role)
+    if record!=role_record(image,'device'): raise SystemExit('refusing to assemble a card image: %s does not describe the current %s; rebuild the runtime with make'%(record_path.name,image_path.name))
+    return image
 
 def main():
-    refuse_host_role()
+    image=validate(refuse_host_role())
     firmware()
     build=ROOT/'build';dest=build/'boot';dest.mkdir(parents=True,exist_ok=True)
     # All output names fit FAT 8.3. No DTBs or GPL firmware-side kernel payloads.
     for name in ('bootcode.bin','start.elf','fixup.dat','LICENCE.broadcom'):
         shutil.copyfile(ROOT/'third_party/firmware'/name,dest/name)
     shutil.copyfile(build/'kernel.img',dest/'kernel.img')
-    image=validate((build/'runtime.ski').read_bytes())
     (dest/'KERNA.BIN').write_bytes(image.ljust(MAX_IMAGE,b'\0'))
     (dest/'KERNB.BIN').write_bytes(bytes(MAX_IMAGE))
     record=control_record(image)
