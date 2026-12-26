@@ -35,11 +35,14 @@ class BuildIdTests(unittest.TestCase):
                     self.assertEqual(compiled, override.encode('ascii') + b'\0')
 
                     # Package the host probe's output as the runtime payload.
-                    (build / 'runtime.img').write_bytes(compiled)
+                    runtime = build / 'runtime' / 'device-rotate1'
+                    runtime.mkdir(parents=True, exist_ok=True)
+                    (runtime / 'runtime.img').write_bytes(compiled)
                     image = build / 'runtime.ski'
-                    if image.exists():
-                        image.unlink()
-                    subprocess.run([*make, '-o', 'build/runtime.img', 'build/runtime.ski'],
+                    for stale in (runtime / 'runtime.ski', image):
+                        if stale.exists():
+                            stale.unlink()
+                    subprocess.run([*make, '-o', 'build/runtime/device-rotate1/runtime.img', 'build/runtime.ski'],
                                    cwd=work, check=True)
                     self.assertEqual(image.read_bytes()[64:96], compiled.ljust(32, b'\0'))
 

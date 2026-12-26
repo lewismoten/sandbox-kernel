@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 """M0 manifest and deterministic MBR/FAT32 image. All integers little endian."""
-import argparse, hashlib, json, pathlib, struct, zlib
+import argparse, hashlib, json, os, pathlib, struct, zlib
 MAX_IMAGE=2*1024*1024
 IMAGE_MAGIC=0x31494b53
 CONTROL_MAGIC=0x31434b53
@@ -24,6 +24,27 @@ def control_record(image,sequence=1):
     validate(image)
     buf=bytearray(struct.pack('<128I',*([CONTROL_MAGIC,1,sequence,0,NO_SLOT,0,1,0,NO_SLOT]+[0]*119)))
     buf[64:96]=hashlib.sha256(image).digest();struct.pack_into('<I',buf,508,zlib.crc32(buf[:508]));return bytes(buf)
+
+def replace_file(path,data):
+    """Write data under a process-private name, then rename it over path in one step."""
+    path=pathlib.Path(path);tmp=path.with_name('%s.tmp%d'%(path.name,os.getpid()))
+    try:
+        tmp.write_bytes(data);os.replace(tmp,path)
+    finally:
+        if tmp.exists(): tmp.unlink()
+
+def role_record(image,role):
+    """Bind a packed runtime's USB role to its exact bytes."""
+    return ('role=%s\nsha256=%s\n'%(role,hashlib.sha256(image).hexdigest())).encode('ascii')
+
+def publish(source,dest,role):
+    """Copy a packed runtime to dest, then write dest's .role record for those bytes.
+    A concurrent publisher can interleave, but then the record no longer matches the
+    image and the card assembler refuses both; it never pairs a role with other bytes."""
+    image=validate(pathlib.Path(source).read_bytes());dest=pathlib.Path(dest)
+    if not dest.exists() or dest.read_bytes()!=image: replace_file(dest,image)
+    record=role_record(image,role);path=dest.with_suffix('.role')
+    if not path.exists() or path.read_bytes()!=record: replace_file(path,record)
 
 def short_name(name):
     parts=name.upper().split('.')
@@ -82,7 +103,9 @@ def fat_image(folder,output):
 if __name__=='__main__':
     ap=argparse.ArgumentParser(description=__doc__);sub=ap.add_subparsers(dest='action',required=True)
     p=sub.add_parser('pack');p.add_argument('input',type=pathlib.Path);p.add_argument('output',type=pathlib.Path);p.add_argument('--build-id',default='m0-dev')
+    p=sub.add_parser('publish');p.add_argument('input',type=pathlib.Path);p.add_argument('output',type=pathlib.Path);p.add_argument('--role',required=True,choices=('device','host'))
     p=sub.add_parser('fat');p.add_argument('folder',type=pathlib.Path);p.add_argument('output',type=pathlib.Path)
     a=ap.parse_args()
-    if a.action=='pack': a.output.write_bytes(pack(a.input.read_bytes(),a.build_id))
+    if a.action=='pack': replace_file(a.output,pack(a.input.read_bytes(),a.build_id))
+    elif a.action=='publish': publish(a.input,a.output,a.role)
     else: fat_image(a.folder,a.output)
