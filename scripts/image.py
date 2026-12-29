@@ -102,10 +102,17 @@ def fat_image(folder,output):
 
 if __name__=='__main__':
     ap=argparse.ArgumentParser(description=__doc__);sub=ap.add_subparsers(dest='action',required=True)
-    p=sub.add_parser('pack');p.add_argument('input',type=pathlib.Path);p.add_argument('output',type=pathlib.Path);p.add_argument('--build-id',default='m0-dev')
+    p=sub.add_parser('pack');p.add_argument('input',type=pathlib.Path);p.add_argument('output',type=pathlib.Path);ids=p.add_mutually_exclusive_group();ids.add_argument('--build-id',default='m0-dev');ids.add_argument('--build-id-header',type=pathlib.Path,help='reuse the ID a build/build_id.h defines')
     p=sub.add_parser('publish');p.add_argument('input',type=pathlib.Path);p.add_argument('output',type=pathlib.Path);p.add_argument('--role',required=True,choices=('device','host'))
     p=sub.add_parser('fat');p.add_argument('folder',type=pathlib.Path);p.add_argument('output',type=pathlib.Path)
     a=ap.parse_args()
-    if a.action=='pack': replace_file(a.output,pack(a.input.read_bytes(),a.build_id))
+    if a.action=='pack':
+        build_id=a.build_id
+        if a.build_id_header:
+            # Fail before writing anything: a package must carry the ID that was compiled.
+            from build_id import read_header
+            try: build_id=read_header(a.build_id_header)
+            except (OSError,ValueError) as e: ap.exit(1,'image.py: cannot read build ID from %s: %s\n'%(a.build_id_header,e))
+        replace_file(a.output,pack(a.input.read_bytes(),build_id))
     elif a.action=='publish': publish(a.input,a.output,a.role)
     else: fat_image(a.folder,a.output)

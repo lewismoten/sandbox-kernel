@@ -4,12 +4,15 @@ CC := $(TOOLCHAIN)gcc
 OBJCOPY := $(TOOLCHAIN)objcopy
 SIZE := $(TOOLCHAIN)size
 PYTHON ?= python3
+# The build ID is calculated and validated once, when build/build_id.h is written.
+# Packaging reads it back from that header, so the manifest carries the compiled ID
+# and a failed calculation fails the header step instead of packing an empty ID.
 ifeq ($(origin BUILD_ID),undefined)
-build_id_arg = "$$($(PYTHON) scripts/build_id.py --hash)"
+write_build_id = --write-hash-header
 else
 # Keep a caller's printable ASCII literal through Make and shell expansion.
 override export BUILD_ID := $(value BUILD_ID)
-build_id_arg = "$$BUILD_ID"
+write_build_id = --write-header="$$BUILD_ID"
 endif
 TUSB_VERSION := 0.21.0
 TUSB_STAMP := third_party/tinyusb/.fetched-$(TUSB_VERSION)
@@ -59,7 +62,7 @@ $(TUSB_STAMP): scripts/fetch.py
 deps: $(TUSB_STAMP)
 FORCE:
 build/build_id.h: FORCE | build
-	$(PYTHON) scripts/build_id.py --write-header=$(build_id_arg)
+	$(PYTHON) scripts/build_id.py $(write_build_id)
 build/selector.elf: Makefile build/build_id.h $(COMMON) core/selector.c $(HEADERS) arch/armv6/link.ld | build
 	$(CC) $(CFLAGS) -DSELECTOR $(COMMON) core/selector.c $(LDFLAGS) -Wl,--defsym=LOAD_ADDRESS=0x8000,--defsym=MEMORY_LIMIT=0x70000,-Map=build/selector.map -o $@
 build/kernel.img: build/selector.elf
@@ -78,8 +81,8 @@ $(RUNTIME_DIR)/runtime.elf: Makefile build/build_id.h $(filter-out $(USB),$(KERN
 $(RUNTIME_DIR)/runtime.img: $(RUNTIME_DIR)/runtime.elf
 	$(OBJCOPY) -O binary $< $(tmp) || { rm -f $(tmp); exit 1; }; mv -f $(tmp) $@
 	$(SIZE) $<
-$(RUNTIME_DIR)/runtime.ski: $(RUNTIME_DIR)/runtime.img scripts/image.py
-	$(PYTHON) scripts/image.py pack $< $@ --build-id=$(build_id_arg)
+$(RUNTIME_DIR)/runtime.ski: $(RUNTIME_DIR)/runtime.img build/build_id.h scripts/image.py scripts/build_id.py
+	$(PYTHON) scripts/image.py pack $< $@ --build-id-header=build/build_id.h
 # build/runtime.{elf,img,ski} are copies of the requested configuration's outputs.
 # They are refreshed on every run by content, not by timestamp, so an overlapping
 # build of another configuration cannot leave a copy that a later run trusts.
